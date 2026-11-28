@@ -1,0 +1,11 @@
+# The compiled program - produced by build.ps1
+*.exe
+*.pdb
+
+# Per-machine state: your pinned apps (with paths), cached icons, the saved taskbar state, logs
+config.json
+cache/
+taskbar.state
+error.log
+stats.req
+stats.txt
