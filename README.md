@@ -6,6 +6,8 @@ A Mac-style dock, menu bar, search and Start panel for Windows 11. Written from 
 
 While DeskDock runs, the Windows taskbar is hidden. When DeskDock exits, the taskbar comes back exactly as it was.
 
+**[Download the latest version](https://github.com/fferi16/DeskDock/releases/latest)** (64-bit Windows 11, nothing else to install)
+
 ## What you get
 
 ### Dock
@@ -51,14 +53,26 @@ Opens from the menu bar's top-left button or a tap of the **Windows key**.
 
 Opens from the dock's Apps icon or *All Apps* in the Start panel. Every installed app over the blurred wallpaper; type to filter, arrows to move, Enter to start, Esc to close. Right-click an app for *Keep in Dock*.
 
-## Build and run
+## Download and run
 
-Built and used on Windows 11 (25H2). No SDK is needed: `build.ps1` uses the .NET Framework compiler built into Windows.
+1. Download `DeskDock-x.y.z.zip` from the [latest release](https://github.com/fferi16/DeskDock/releases/latest).
+2. Unzip it into a folder that will stay where it is, for example `Documents\DeskDock`. DeskDock keeps its settings next to the program and starts from there at every sign-in.
+3. Start `DeskDock.exe`. The program is not code-signed, so Windows SmartScreen may say it protected your PC: choose **More info → Run anyway**. You can compare the download with `SHA256SUMS.txt` from the same release.
+
+It needs 64-bit Windows 11; the .NET Framework it runs on is part of Windows. Built and used on Windows 11 (25H2).
+
+To remove it: right-click the dock's plate, untick *Start with Windows*, choose *Quit DeskDock* (the taskbar comes back), then delete the folder.
+
+### Build it yourself
+
+No SDK is needed: `build.ps1` uses the .NET Framework compiler built into Windows.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 .\DeskDock.exe
 ```
+
+### Starting and stopping
 
 DeskDock starts with Windows from then on: at every start it makes sure your sign-in programs contain it (and point to where the program is now). To stop that, right-click the dock's plate and untick *Start with Windows*.
 
