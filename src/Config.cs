@@ -23,7 +23,8 @@ namespace DeskDock
         public double MaxScale = 1.6;
         public bool MenuBar = true;
         public bool HideTaskbar = true;
-        public bool WinKeyOpensApps = true;   // a lone Windows-key tap opens the app grid instead of Start
+        public bool WinKeyOpensApps = true;   // a lone Windows-key tap opens the Start panel instead of Start
+        public bool StartWithWindows = true;  // a shell replacement is meant to be there after every sign-in
         public bool PinsImported = false;
         public string Language = "";        // "", "hu" or "en"
         public List<string> Pins = new List<string>();
@@ -83,6 +84,7 @@ namespace DeskDock
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+        /// True when Windows will start DeskDock at sign-in.
         public static bool AutoStart
         {
             get
@@ -94,18 +96,27 @@ namespace DeskDock
                 }
                 catch { return false; }
             }
-            set
+        }
+
+        /// Makes the sign-in entry match StartWithWindows. Called at every start, so the entry
+        /// follows the program if its folder is moved, and comes back if something removed it.
+        public void ApplyAutoStart()
+        {
+            if (App.ReadOnly) return;
+            try
             {
-                try
+                string want = "\"" + System.Windows.Forms.Application.ExecutablePath + "\"";
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    string now = k.GetValue("DeskDock") as string;
+                    if (StartWithWindows)
                     {
-                        if (value) k.SetValue("DeskDock", "\"" + System.Windows.Forms.Application.ExecutablePath + "\"");
-                        else k.DeleteValue("DeskDock", false);
+                        if (!string.Equals(now, want, StringComparison.OrdinalIgnoreCase)) k.SetValue("DeskDock", want);
                     }
+                    else if (now != null) k.DeleteValue("DeskDock", false);
                 }
-                catch (Exception ex) { App.Log("autostart: " + ex.Message); }
             }
+            catch (Exception ex) { App.Log("autostart: " + ex.Message); }
         }
     }
 }

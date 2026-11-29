@@ -59,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 .\DeskDock.exe
 ```
 
-To have it start with Windows, right-click the dock's plate and tick *Start with Windows*.
+DeskDock starts with Windows from then on: at every start it makes sure your sign-in programs contain it (and point to where the program is now). To stop that, right-click the dock's plate and untick *Start with Windows*.
 
 ```
 DeskDock.exe              run
@@ -70,13 +70,13 @@ DeskDock.exe --quit       ask the running copy to exit (the taskbar comes back)
 DeskDock.exe --restore    put the Windows taskbar back after a crash or a kill
 ```
 
-Settings live in `config.json` beside the program. Nothing is written to the registry unless you turn on *Start with Windows*.
+Settings live in `config.json` beside the program. The only registry entry DeskDock writes is its sign-in entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `DeskDock`).
 
 > The interface is available in **English and Hungarian** and follows the Windows display language.
 
 ## If something goes wrong
 
-DeskDock switches the taskbar to auto-hide and hides its window; the original state is written to `taskbar.state` first, so it survives a crash. If DeskDock is ever killed and the taskbar stays away, run `Restore taskbar.cmd` (or `DeskDock.exe --restore`), or simply start DeskDock again and quit it normally.
+DeskDock switches the taskbar to auto-hide and hides its window; the original state is written to `taskbar.state` first, so it survives a crash. When Windows shuts down or you sign out, DeskDock gives the taskbar back straight away, so the next sign-in starts with the normal taskbar until DeskDock is up again. If DeskDock is ever killed and the taskbar stays away, run `Restore taskbar.cmd` (or `DeskDock.exe --restore`), or simply start DeskDock again and quit it normally.
 
 ## Good to know
 

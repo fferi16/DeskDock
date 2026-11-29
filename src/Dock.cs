@@ -396,6 +396,18 @@ namespace DeskDock
             if ((uint)m.Msg == App.ToggleStartMsg) { App.ToggleStart(); return; }
             if ((uint)m.Msg == App.ShowPickerMsg) { ShowAnyPicker(); return; }
             if ((uint)m.Msg == App.ToggleSearchMsg) { App.ToggleSearch(); return; }
+            if (m.Msg == 0x11)   // WM_QUERYENDSESSION: shut down or sign-out is starting
+            {
+                // Give the taskbar back now, while Explorer still answers; a few moments later
+                // the process may be ended without any further notice.
+                App.SessionEnding = true;
+                try { if (Taskbar.Hidden) Taskbar.Restore(); } catch (Exception ex) { App.Log("session end: " + ex.Message); }
+            }
+            else if (m.Msg == 0x16 && m.WParam == IntPtr.Zero && App.SessionEnding)   // WM_ENDSESSION, cancelled
+            {
+                App.SessionEnding = false;
+                BeginInvoke(new MethodInvoker(App.OnExplorerRestart));   // carry on: hide the taskbar again
+            }
             if ((uint)m.Msg == AppBars.TaskbarCreated) BeginInvoke(new MethodInvoker(App.OnExplorerRestart));
             if (m.Msg == Native.WM_DISPLAYCHANGE) BeginInvoke(new MethodInvoker(Relayout));
             base.WndProc(ref m);
@@ -436,6 +448,9 @@ namespace DeskDock
                 if (t > 1500 && !Taskbar.IsRevealed(screen.Bottom) && !nearBottom) peekMisses++; else peekMisses = 0;
                 if (peekMisses >= 3 || t > 90000) { Taskbar.EndPeek(); UpdateSlideTarget(); }
             }
+            if (App.SessionEnding) return;
+            // At sign-in DeskDock may start before Explorer has made the taskbar; hide it once it is there.
+            if (Cfg.HideTaskbar && !Taskbar.Hidden && Taskbar.Tray() != IntPtr.Zero) App.OnExplorerRestart();
             Taskbar.KeepHidden();
             Sync();
             double nowMs = watch.Elapsed.TotalMilliseconds;
@@ -1119,7 +1134,12 @@ namespace DeskDock
                 WinKey.Enabled = Cfg.WinKeyOpensApps;
             });
             win.Checked = Cfg.WinKeyOpensApps;
-            ToolStripMenuItem auto = Menus.Add(items, L.T("Indítás a Windowszal", "Start with Windows"), delegate { Config.AutoStart = !Config.AutoStart; });
+            ToolStripMenuItem auto = Menus.Add(items, L.T("Indítás a Windowszal", "Start with Windows"), delegate
+            {
+                Cfg.StartWithWindows = !Config.AutoStart;
+                Cfg.Save();
+                Cfg.ApplyAutoStart();
+            });
             auto.Checked = Config.AutoStart;
             if (Taskbar.Hidden)
                 Menus.Add(items, L.T("Windows-tálca megjelenítése", "Show Windows Taskbar"), delegate { PeekTaskbar(); });

@@ -28,6 +28,7 @@ namespace DeskDock
         public static MenuBarWindow Bar;
         public static bool ReadOnly;
         public static bool Demo;                  // drawing the README pictures: nothing personal may show
+        public static volatile bool SessionEnding;   // Windows is shutting down or signing out: leave the taskbar alone
         public static string DemoWallpaper = "";  // the picture used instead of the real wallpaper then
         public static int PlateAlpha = 168;   // how solid the dock plate is (0-255)
         public static int BarAlpha = 200;
@@ -264,6 +265,7 @@ namespace DeskDock
             try
             {
                 Cfg = Config.Load();
+                Cfg.ApplyAutoStart();
                 if (Cfg.HideTaskbar) Taskbar.Hide();
                 Dock = new DockWindow(Cfg);
                 Dock.FormClosed += delegate { Cleanup(); };
@@ -362,6 +364,7 @@ namespace DeskDock
         /// Explorer was restarted: its new taskbar is visible again and our reserved space is gone.
         public static void OnExplorerRestart()
         {
+            if (SessionEnding) return;
             if (Cfg.HideTaskbar) Taskbar.Hide();
             if (Dock != null) Dock.RegisterAppBar();
             if (Bar != null) Bar.RegisterAppBar();
