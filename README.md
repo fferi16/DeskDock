@@ -10,7 +10,7 @@ While DeskDock runs, the Windows taskbar is hidden. When DeskDock exits, the tas
 
 ### Dock
 
-- File Explorer, the app grid, search, your pinned apps, the apps that are running, and the Recycle Bin, on a frosted-glass plate at the bottom of the screen.
+- File Explorer, the app grid, search, your pinned apps, the apps that are running, and the Recycle Bin, on a frosted-glass plate at the bottom of every display.
 - Icons grow under the pointer, a label shows the name, a dot marks each open window (three at most), and a starting app bounces.
 - **Click** starts the app or brings it to the front; clicking the app that is in front minimises it.
 - **Several windows of one app** (say, three Excel workbooks): rest the pointer on the icon, or click it, and the windows appear above it with live previews. Click a preview to switch to it; its `x` or a middle-click closes it.
@@ -21,7 +21,8 @@ While DeskDock runs, the Windows taskbar is hidden. When DeskDock exits, the tas
 
 ### Menu bar
 
-- The top-left button opens the Start panel (right-click it for a short system menu).
+- One on every display, each with its own frosted glass; windows on that display stop below it.
+- The top-left button opens the Start panel on that display (right-click it for a short system menu).
 - The name of the app in front; click it to minimise or close that window.
 - Clock (click for notifications and the calendar), quick settings, search, battery, network, and sound (scroll over it to change the volume).
 - `^` lets the real Windows taskbar slide in for a moment, for the tray icons.
@@ -80,7 +81,7 @@ DeskDock switches the taskbar to auto-hide and hides its window; the original st
 
 ## Good to know
 
-- The dock, the menu bar and the panels appear on the **primary screen** only; other screens are left without a bar.
+- **Several displays:** every display gets its own dock and menu bar, each with its own frosted glass. The docks share the pinned apps: pin, unpin or reorder on one and the others follow. *Dock on Every Display* in the dock's settings keeps the dock on the primary display only. The Start panel (from the Windows key), the search bar and the app grid open on the display the pointer is on. Plugging a display in or out adds or removes its dock and bar.
 - The glass shows the softened **wallpaper** behind the dock and the menu bar, not the windows: Windows' own blur switches do not work for a rounded window that never takes focus, so DeskDock makes the frosted picture itself.
 - A tap of the **Windows key** and **Win+S** are redirected to DeskDock by a low-level keyboard hook that looks at those keys only; every other key and shortcut passes straight through. Turn it off in the dock's settings to get the original behaviour back.
 - **File search** finds what Windows has indexed (by default your user folders).

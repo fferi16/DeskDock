@@ -25,6 +25,7 @@ namespace DeskDock
         public bool HideTaskbar = true;
         public bool WinKeyOpensApps = true;   // a lone Windows-key tap opens the Start panel instead of Start
         public bool StartWithWindows = true;  // a shell replacement is meant to be there after every sign-in
+        public bool DockOnAllDisplays = true; // a dock on every display, like the Windows taskbar
         public bool PinsImported = false;
         public string Language = "";        // "", "hu" or "en"
         public List<string> Pins = new List<string>();

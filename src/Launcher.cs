@@ -238,7 +238,7 @@ namespace DeskDock
         void Metrics()
         {
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = g.DpiX / 96f;
-            screen = Screen.PrimaryScreen.Bounds;
+            screen = target.IsEmpty ? Screen.PrimaryScreen.Bounds : target;
             iconPx = U(68);
             AppCatalog.IconPx = iconPx;
             cellW = U(134); cellH = U(126);
@@ -304,8 +304,11 @@ namespace DeskDock
             backdropKey = key;
         }
 
+        Rectangle target;   // the display to fill (empty: the primary one)
+
         public void Open()
         {
+            target = Screen.FromPoint(Cursor.Position).Bounds;   // on the display the pointer is on
             Metrics();
             BuildBackdrop();
             query = ""; scroll = 0; scrollTarget = 0; selected = -1; hover = -1;

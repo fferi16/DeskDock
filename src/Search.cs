@@ -414,6 +414,7 @@ namespace DeskDock
         public void Open()
         {
             Metrics();
+            screen = Screen.FromPoint(Cursor.Position).Bounds;   // on the display the pointer is on
             query = ""; hits.Clear(); fileHits.Clear(); selected = 0; hover = -1;
             AppCatalog.Refresh();
             Place();

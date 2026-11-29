@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace DeskDock
@@ -14,9 +16,26 @@ namespace DeskDock
     /// the wallpaper is what is really behind them.
     static class Backdrop
     {
-        public static Bitmap Bottom, Top;   // softened strips, as wide as the screen
         public static int BottomH, TopH;
         public static int Version;
+        static Dictionary<string, Bitmap> tops = new Dictionary<string, Bitmap>();      // per display, behind its menu bar
+        static Dictionary<string, Bitmap> bottoms = new Dictionary<string, Bitmap>();   // per display, behind its dock
+
+        /// The softened strip behind the dock of the display with these bounds (null if none yet).
+        public static Bitmap BottomFor(Rectangle screen)
+        {
+            Bitmap b;
+            return bottoms.TryGetValue(ScreenKey(screen), out b) ? b : null;
+        }
+
+        static string ScreenKey(Rectangle r) { return r.X + "," + r.Y + "," + r.Width + "," + r.Height; }
+
+        /// The softened strip behind the menu bar of the display with these bounds (null if none yet).
+        public static Bitmap TopFor(Rectangle screen)
+        {
+            Bitmap b;
+            return tops.TryGetValue(ScreenKey(screen), out b) ? b : null;
+        }
         static string lastKey = null;
 
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
@@ -48,29 +67,38 @@ namespace DeskDock
             return !first;
         }
 
-        public static void Build(Rectangle screen, int bottomH, int topH)
+        /// Every display gets a top strip for its menu bar and a bottom strip for its dock.
+        public static void Build(Rectangle primary, int bottomH, int topH)
         {
             if (lastKey == null) lastKey = Key();
-            Bitmap desk = null;
-            try { desk = CaptureDesktop(screen) ?? FromWallpaperFile(screen); }
-            catch (Exception ex) { App.Log("backdrop: " + ex.Message); }
-            Bitmap b = null, t = null;
-            if (desk != null)
+            Rectangle origin;
+            Bitmap all = null;
+            try { all = CaptureDesktop(out origin); }
+            catch (Exception ex) { App.Log("backdrop: " + ex.Message); origin = Rectangle.Empty; }
+
+            Dictionary<string, Bitmap> t = new Dictionary<string, Bitmap>(), b = new Dictionary<string, Bitmap>();
+            foreach (Screen s in Screen.AllScreens)
             {
+                Bitmap desk = null;
+                try { desk = Crop(all, origin, s.Bounds) ?? FromWallpaperFile(s.Bounds); }
+                catch (Exception ex) { App.Log("backdrop: " + ex.Message); }
+                if (desk == null) continue;
                 try
                 {
                     // Each strip is softened on its own, so the desktop icons just outside it never bleed in.
-                    b = Soften(desk, new Rectangle(0, desk.Height - bottomH, desk.Width, bottomH));
-                    t = Soften(desk, new Rectangle(0, 0, desk.Width, topH));
+                    t[ScreenKey(s.Bounds)] = Soften(desk, new Rectangle(0, 0, desk.Width, Math.Min(topH, desk.Height)));
+                    b[ScreenKey(s.Bounds)] = Soften(desk, new Rectangle(0, desk.Height - bottomH, desk.Width, bottomH));
                 }
                 catch (Exception ex) { App.Log("backdrop: " + ex.Message); }
                 desk.Dispose();
             }
-            Bitmap ob = Bottom, ot = Top;
-            Bottom = b; Top = t; BottomH = bottomH; TopH = topH;
+            if (all != null) all.Dispose();
+
+            Dictionary<string, Bitmap> ot = tops, ob = bottoms;
+            tops = t; bottoms = b; BottomH = bottomH; TopH = topH;
             Version++;
-            if (ob != null) ob.Dispose();
-            if (ot != null) ot.Dispose();
+            foreach (Bitmap x in ot.Values) x.Dispose();
+            foreach (Bitmap x in ob.Values) x.Dispose();
         }
 
         /// Shrink the strip a lot, then stretch it back: a wide, smooth blur for almost no work.
@@ -102,8 +130,10 @@ namespace DeskDock
         }
 
         /// The desktop exactly as Windows draws it (any fit mode, slideshow, Spotlight), even when windows cover it.
-        static Bitmap CaptureDesktop(Rectangle screen)
+        /// One picture of the whole desktop (all displays); origin says where it sits on the screen.
+        static Bitmap CaptureDesktop(out Rectangle origin)
         {
+            origin = Rectangle.Empty;
             if (App.Demo) return null;   // README pictures use the made-up wallpaper, not the real desktop
             IntPtr progman = Native.FindWindow("Progman", null);
             if (progman == IntPtr.Zero) return null;
@@ -111,22 +141,28 @@ namespace DeskDock
             if (!Native.GetWindowRect(progman, out r)) return null;
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
             if (w <= 0 || h <= 0) return null;
-            Rectangle crop = Rectangle.Intersect(new Rectangle(screen.Left - r.Left, screen.Top - r.Top, screen.Width, screen.Height), new Rectangle(0, 0, w, h));
-            if (crop.Width < screen.Width / 2 || crop.Height < screen.Height / 2) return null;
-            using (Bitmap all = new Bitmap(w, h, PixelFormat.Format32bppRgb))
+            Bitmap all = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+            bool ok;
+            using (Graphics g = Graphics.FromImage(all))
             {
-                bool ok;
-                using (Graphics g = Graphics.FromImage(all))
-                {
-                    IntPtr hdc = g.GetHdc();
-                    ok = PrintWindow(progman, hdc, 2);   // PW_RENDERFULLCONTENT
-                    g.ReleaseHdc(hdc);
-                }
-                if (!ok) return null;
-                Bitmap part = all.Clone(crop, PixelFormat.Format32bppRgb);
-                if (LooksBlank(part)) { part.Dispose(); return null; }
-                return part;
+                IntPtr hdc = g.GetHdc();
+                ok = PrintWindow(progman, hdc, 2);   // PW_RENDERFULLCONTENT
+                g.ReleaseHdc(hdc);
             }
+            if (!ok) { all.Dispose(); return null; }
+            origin = new Rectangle(r.Left, r.Top, w, h);
+            return all;
+        }
+
+        /// The part of the desktop picture that one display shows (null if it is missing or blank).
+        static Bitmap Crop(Bitmap all, Rectangle origin, Rectangle screen)
+        {
+            if (all == null) return null;
+            Rectangle crop = Rectangle.Intersect(new Rectangle(screen.Left - origin.Left, screen.Top - origin.Top, screen.Width, screen.Height), new Rectangle(0, 0, all.Width, all.Height));
+            if (crop.Width < screen.Width / 2 || crop.Height < screen.Height / 2) return null;
+            Bitmap part = all.Clone(crop, PixelFormat.Format32bppRgb);
+            if (LooksBlank(part)) { part.Dispose(); return null; }
+            return part;
         }
 
         static bool LooksBlank(Bitmap b)

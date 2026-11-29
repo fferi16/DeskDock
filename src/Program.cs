@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -25,7 +26,6 @@ namespace DeskDock
         public static string Dir;
         public static Config Cfg;
         public static DockWindow Dock;
-        public static MenuBarWindow Bar;
         public static bool ReadOnly;
         public static bool Demo;                  // drawing the README pictures: nothing personal may show
         public static volatile bool SessionEnding;   // Windows is shutting down or signing out: leave the taskbar alone
@@ -268,8 +268,10 @@ namespace DeskDock
                 Cfg.ApplyAutoStart();
                 if (Cfg.HideTaskbar) Taskbar.Hide();
                 Dock = new DockWindow(Cfg);
+                Docks.Add(Dock);
                 Dock.FormClosed += delegate { Cleanup(); };
                 ApplyMenuBar();
+                SyncDocks();   // the other displays' docks
 
                 // The app grid: list the apps and their icons in the background so the first opening is instant.
                 using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) AppCatalog.IconPx = (int)Math.Round(68 * g.DpiX / 96f);
@@ -292,19 +294,103 @@ namespace DeskDock
             return 0;
         }
 
-        public static void ApplyMenuBar()
+        /// One menu bar per display, the primary display's first.
+        public static List<MenuBarWindow> Bars = new List<MenuBarWindow>();
+
+        /// The bar of the primary display (null when the menu bar is turned off).
+        public static MenuBarWindow Bar { get { return Bars.Count > 0 ? Bars[0] : null; } }
+
+        /// The bar of the display that holds this point, else the primary one.
+        public static MenuBarWindow BarAt(Point p)
         {
-            if (Cfg.MenuBar && Bar == null)
+            foreach (MenuBarWindow b in Bars) { if (b.ScreenBounds.Contains(p)) return b; }
+            return Bar;
+        }
+
+        public static void ApplyMenuBar() { SyncBars(); }
+
+        /// Every display's dock, the primary display's (Dock) first.
+        public static List<DockWindow> Docks = new List<DockWindow>();
+
+        /// Makes the docks match the displays: one more on each other display (if wanted), none on a display that is gone.
+        public static void SyncDocks()
+        {
+            if (Dock == null) return;
+            List<Screen> want = new List<Screen>();
+            if (Cfg.DockOnAllDisplays)
             {
-                Bar = new MenuBarWindow(Cfg);
-                Bar.Show();
+                foreach (Screen s in Screen.AllScreens) { if (s.DeviceName != Dock.Device) want.Add(s); }
             }
-            else if (!Cfg.MenuBar && Bar != null)
+            for (int i = Docks.Count - 1; i >= 0; i--)
             {
-                Bar.Shutdown();
-                Bar.Close();
-                Bar = null;
+                DockWindow d = Docks[i];
+                if (d == Dock) continue;
+                if (want.Exists(delegate(Screen s) { return s.DeviceName == d.Device; })) { d.Relayout(); continue; }
+                d.Shutdown();
+                d.Close();
+                Docks.RemoveAt(i);
             }
+            foreach (Screen s in want)
+            {
+                string dev = s.DeviceName;
+                if (Docks.Exists(delegate(DockWindow d) { return d.Device == dev; })) continue;
+                DockWindow nd = new DockWindow(Cfg, s, false);
+                Docks.Add(nd);
+                nd.Show();
+            }
+        }
+
+        /// One dock changed the pinned apps (and saved them): the others reload them.
+        public static void PinsChanged(DockWindow from)
+        {
+            foreach (DockWindow d in Docks.ToArray()) { if (d != from && d.IsHandleCreated) d.ReloadItems(); }
+        }
+
+        public static bool AnyDockFullscreen()
+        {
+            return Docks.Exists(delegate(DockWindow d) { return d.IsFullscreen; });
+        }
+
+        /// Makes the bars match the displays: a bar for each one, none for a display that is gone.
+        public static void SyncBars()
+        {
+            List<Screen> want = new List<Screen>();
+            if (Cfg.MenuBar)
+            {
+                want.Add(Screen.PrimaryScreen);
+                foreach (Screen s in Screen.AllScreens) { if (!s.Primary) want.Add(s); }
+            }
+            for (int i = Bars.Count - 1; i >= 0; i--)
+            {
+                MenuBarWindow b = Bars[i];
+                if (want.Exists(delegate(Screen s) { return s.DeviceName == b.Device; })) { b.Relayout(); continue; }
+                b.Shutdown();
+                b.Close();
+                Bars.RemoveAt(i);
+            }
+            foreach (Screen s in want)
+            {
+                string dev = s.DeviceName;
+                if (Bars.Exists(delegate(MenuBarWindow b) { return b.Device == dev; })) continue;
+                MenuBarWindow nb = new MenuBarWindow(Cfg, s);
+                Bars.Add(nb);
+                nb.Show();
+            }
+            Bars.Sort(delegate(MenuBarWindow a, MenuBarWindow b) { return (b.IsPrimary ? 1 : 0) - (a.IsPrimary ? 1 : 0); });
+        }
+
+        /// A display was added, removed or changed: bars first, then the dock and the glass behind them.
+        public static void OnDisplayChange()
+        {
+            if (SessionEnding) return;
+            SyncBars();
+            SyncDocks();
+            if (Dock != null) Dock.Relayout();   // the primary dock also rebuilds the glass for every bar and dock
+        }
+
+        public static void RenderBars()
+        {
+            foreach (MenuBarWindow b in Bars) b.Render();
         }
 
         public static LauncherWindow Launcher;
@@ -339,15 +425,25 @@ namespace DeskDock
 
         public static StartPanel StartMenu;
 
-        /// The Start panel under the menu bar's top-left button; also what the Windows key opens.
-        public static void ToggleStart()
+        /// The Windows key: the Start panel on the display the pointer is on.
+        public static void ToggleStart() { ToggleStartFrom(null); }
+
+        /// The Start panel under a menu bar's top-left button (from: that bar; null: the pointer's display).
+        public static void ToggleStartFrom(MenuBarWindow from)
         {
             try
             {
                 if (SearchWin != null && SearchWin.IsOpen) { SearchWin.CloseSearch(); return; }
                 if (LauncherOpen) { Launcher.CloseLauncher(); return; }
                 if (StartMenu == null) StartMenu = new StartPanel();
-                if (StartMenu.IsOpen) StartMenu.ClosePanel(); else StartMenu.Open();
+                if (from == null) from = BarAt(Cursor.Position);
+                if (StartMenu.IsOpen)
+                {
+                    bool same = StartMenu.OwnerBar == from;
+                    StartMenu.ClosePanel();
+                    if (same) return;   // a click on the other display's button moves the panel there
+                }
+                StartMenu.Open(from);
             }
             catch (Exception ex) { Log("start: " + ex); }
         }
@@ -357,8 +453,8 @@ namespace DeskDock
         {
             const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
             // HWND_TOP (0): to the front of the always-on-top group they already belong to.
-            if (Dock != null && Dock.IsHandleCreated) Native.SetWindowPos(Dock.Handle, IntPtr.Zero, 0, 0, 0, 0, flags);
-            if (Bar != null && Bar.IsHandleCreated) Native.SetWindowPos(Bar.Handle, IntPtr.Zero, 0, 0, 0, 0, flags);
+            foreach (DockWindow d in Docks) { if (d.IsHandleCreated) Native.SetWindowPos(d.Handle, IntPtr.Zero, 0, 0, 0, 0, flags); }
+            foreach (MenuBarWindow b in Bars) { if (b.IsHandleCreated) Native.SetWindowPos(b.Handle, IntPtr.Zero, 0, 0, 0, 0, flags); }
         }
 
         /// Explorer was restarted: its new taskbar is visible again and our reserved space is gone.
@@ -366,8 +462,8 @@ namespace DeskDock
         {
             if (SessionEnding) return;
             if (Cfg.HideTaskbar) Taskbar.Hide();
-            if (Dock != null) Dock.RegisterAppBar();
-            if (Bar != null) Bar.RegisterAppBar();
+            foreach (DockWindow d in Docks) d.RegisterAppBar();
+            foreach (MenuBarWindow b in Bars) b.RegisterAppBar();
         }
 
         public static void Quit()
@@ -381,8 +477,8 @@ namespace DeskDock
             if (cleaned) return;
             cleaned = true;
             try { WinKey.Stop(); } catch { }
-            try { if (Bar != null) Bar.Shutdown(); } catch { }
-            try { if (Dock != null) Dock.Shutdown(); } catch { }
+            foreach (MenuBarWindow b in Bars) { try { b.Shutdown(); } catch { } }
+            foreach (DockWindow d in Docks) { try { d.Shutdown(); } catch { } }
             try { if (Taskbar.Hidden) Taskbar.Restore(); } catch (Exception ex) { Log("restore: " + ex.Message); }
         }
 

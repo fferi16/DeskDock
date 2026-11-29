@@ -22,12 +22,15 @@ namespace DeskDock
         }
 
         public Config Cfg;
+        public readonly string Device;   // the display this bar belongs to (\\.\DISPLAYn)
         float dpiScale = 1f;
         Rectangle screen;
         int barH;
         TextureBrush glass;
         int glassVersion = -1;
         public int BarHeight { get { return barH; } }
+        public Rectangle ScreenBounds { get { return screen; } }
+        public bool IsPrimary { get { return Device == Screen.PrimaryScreen.DeviceName; } }
         List<Zone> zones = new List<Zone>();
         string hoverId, openId;
         string appName = "", clockText = "";
@@ -38,10 +41,14 @@ namespace DeskDock
         bool hasBattery, charging;
         int batteryPct, net;   // net: 0 offline, 1 Wi-Fi, 2 cable
 
-        public MenuBarWindow(Config cfg)
+        public MenuBarWindow(Config cfg) : this(cfg, Screen.PrimaryScreen) { }
+
+        /// One bar per display, as on a Mac with several screens.
+        public MenuBarWindow(Config cfg, Screen display)
         {
             Cfg = cfg;
-            Text = "DeskDock.MenuBar";
+            Device = display.DeviceName;
+            Text = display.Primary ? "DeskDock.MenuBar" : "DeskDock.MenuBar " + display.DeviceName.TrimStart('\\', '.');
             ReadTheme();
             Metrics();
             ReadStatus();
@@ -67,7 +74,9 @@ namespace DeskDock
         void Metrics()
         {
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = g.DpiX / 96f;
-            screen = Screen.PrimaryScreen.Bounds;
+            Screen mine = Screen.PrimaryScreen;
+            foreach (Screen s in Screen.AllScreens) { if (s.DeviceName == Device) mine = s; }
+            screen = mine.Bounds;
             barH = U(26);
             if (font != null) { font.Dispose(); bold.Dispose(); glyphs.Dispose(); }
             font = DockWindow.MakeFont(U(13), FontStyle.Regular);
@@ -113,7 +122,7 @@ namespace DeskDock
                 }
                 return;
             }
-            if (m.Msg == Native.WM_DISPLAYCHANGE) BeginInvoke(new MethodInvoker(Relayout));
+            // Display changes are handled once for all bars (App.OnDisplayChange), from the dock.
             base.WndProc(ref m);
         }
 
@@ -218,13 +227,14 @@ namespace DeskDock
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             zones.Clear();
 
-            bool glassy = Backdrop.Top != null && Backdrop.TopH >= barH;
+            Bitmap top = Backdrop.TopFor(screen);   // this display's own softened strip
+            bool glassy = top != null && top.Height >= barH;
             if (glassy)
             {
                 if (glass == null || glassVersion != Backdrop.Version)
                 {
                     if (glass != null) glass.Dispose();
-                    glass = new TextureBrush(Backdrop.Top, WrapMode.Clamp);
+                    glass = new TextureBrush(top, WrapMode.Clamp);
                     glassVersion = Backdrop.Version;
                 }
                 g.FillRectangle(glass, 0, 0, SurfW, barH);
@@ -417,7 +427,7 @@ namespace DeskDock
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
-            if (id == "logo") App.ToggleStart();
+            if (id == "logo") App.ToggleStartFrom(this);
             else if (id == "app") ShowAppMenu();
             else if (id == "clock") Native.WinCombo((byte)'N');
             else if (id == "search") App.ToggleSearch();

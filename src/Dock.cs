@@ -39,6 +39,9 @@ namespace DeskDock
         public Config Cfg;
         public List<DockItem> Items = new List<DockItem>();
         public bool MenuOpen;
+        public readonly string Device;   // the display this dock is on (\\.\DISPLAYn)
+        public readonly bool IsMain;     // the primary display's dock also looks after the taskbar, the wallpaper and shutdown
+        public bool IsFullscreen { get { return fullscreen; } }
 
         float dpiScale = 1f;
         Rectangle screen;
@@ -71,10 +74,15 @@ namespace DeskDock
         ImageAttributes dimAttr;
         static readonly List<IntPtr> NoWindows = new List<IntPtr>();
 
-        public DockWindow(Config cfg)
+        public DockWindow(Config cfg) : this(cfg, Screen.PrimaryScreen, true) { }
+
+        /// One dock per display; they share the pinned apps (Config.Pins).
+        public DockWindow(Config cfg, Screen display, bool main)
         {
             Cfg = cfg;
-            Text = Title;
+            Device = display.DeviceName;
+            IsMain = main;
+            Text = main ? Title : Title + " " + display.DeviceName.TrimStart('\\', '.');
             AllowDrop = true;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = g.DpiX / 96f;
             ColorMatrix cm = new ColorMatrix();
@@ -113,7 +121,9 @@ namespace DeskDock
 
         void Metrics()
         {
-            screen = Screen.PrimaryScreen.Bounds;
+            Screen mine = Screen.PrimaryScreen;
+            foreach (Screen s in Screen.AllScreens) { if (s.DeviceName == Device) mine = s; }
+            screen = mine.Bounds;
             baseBottom = screen.Bottom;
             if (!Cfg.HideTaskbar)
             {
@@ -322,6 +332,27 @@ namespace DeskDock
             Cfg.Pins.Clear();
             foreach (DockItem it in Items) { if (it.Kind == ItemKind.App && it.Pinned && it.Launch != "") Cfg.Pins.Add(it.Launch); }
             Cfg.Save();
+            App.PinsChanged(this);
+        }
+
+        /// Another display's dock changed the pinned apps: start again from the saved list.
+        public void ReloadItems()
+        {
+            ClosePicker();
+            hoverItem = null; pressItem = null; dragItem = null;
+            List<DockItem> old = new List<DockItem>(Items);
+            BuildItems();
+            Sync();
+            foreach (DockItem it in Items) it.Appear = it.AppearTarget;   // no fade-in: nothing new really arrived
+            Items.RemoveAll(delegate(DockItem d) { return d.Appear == 0; });
+            foreach (DockItem it in old)
+            {
+                if (it.IconBig != null) it.IconBig.Dispose();
+                if (it.IconRest != null) it.IconRest.Dispose();
+                if (it.IconSrc != null) it.IconSrc.Dispose();
+            }
+            Kick();
+            Render();
         }
 
         // ------------------------------------------------------------ lifetime
@@ -331,10 +362,13 @@ namespace DeskDock
             base.OnLoad(e);
             RegisterAppBar();
             Sync();
-            BuildBackdrop();
-            // The desktop icons take a moment to move out from under the new menu bar: look again when they have.
-            backdropDue = watch.Elapsed.TotalMilliseconds + 1500;
-            backdropDue2 = watch.Elapsed.TotalMilliseconds + 5000;
+            if (IsMain)
+            {
+                BuildBackdrop();
+                // The desktop icons take a moment to move out from under the new menu bar: look again when they have.
+                backdropDue = watch.Elapsed.TotalMilliseconds + 1500;
+                backdropDue2 = watch.Elapsed.TotalMilliseconds + 5000;
+            }
             Render();
             pollTimer.Start();
             hookProc = OnWinEvent;
@@ -346,7 +380,8 @@ namespace DeskDock
         public void BuildBackdrop()
         {
             Backdrop.Build(screen, reserve + U(26), App.Bar != null ? App.Bar.BarHeight : U(26));
-            if (App.Bar != null) App.Bar.Render();
+            App.RenderBars();
+            foreach (DockWindow d in App.Docks) { if (d != this && d.IsHandleCreated) d.Render(); }
         }
 
         public void RegisterAppBar()
@@ -371,7 +406,7 @@ namespace DeskDock
         {
             bool was = light;
             ReadTheme();
-            if (was != light) { Render(); if (App.Bar != null) App.Bar.ThemeChanged(); }
+            if (was != light) { Render(); if (IsMain) foreach (MenuBarWindow b in App.Bars) b.ThemeChanged(); }
         }
 
         void OnWinEvent(IntPtr h, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
@@ -387,7 +422,7 @@ namespace DeskDock
                 {
                     // Our own app grid fills the screen too, but the dock belongs on top of it.
                     fullscreen = m.LParam != IntPtr.Zero && !App.LauncherOpen;
-                    WinKey.Suspended = fullscreen;
+                    WinKey.Suspended = App.AnyDockFullscreen();
                     UpdateSlideTarget();
                 }
                 return;
@@ -408,8 +443,9 @@ namespace DeskDock
                 App.SessionEnding = false;
                 BeginInvoke(new MethodInvoker(App.OnExplorerRestart));   // carry on: hide the taskbar again
             }
-            if ((uint)m.Msg == AppBars.TaskbarCreated) BeginInvoke(new MethodInvoker(App.OnExplorerRestart));
-            if (m.Msg == Native.WM_DISPLAYCHANGE) BeginInvoke(new MethodInvoker(Relayout));
+            // Things that concern every display are handled once, by the primary display's dock.
+            if (IsMain && (uint)m.Msg == AppBars.TaskbarCreated) BeginInvoke(new MethodInvoker(App.OnExplorerRestart));
+            if (IsMain && m.Msg == Native.WM_DISPLAYCHANGE) BeginInvoke(new MethodInvoker(App.OnDisplayChange));
             base.WndProc(ref m);
         }
 
@@ -418,7 +454,7 @@ namespace DeskDock
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = g.DpiX / 96f;
             Metrics();
             if (appBar) RegisterAppBar();
-            BuildBackdrop();
+            if (IsMain) BuildBackdrop();
             Render();
         }
 
@@ -441,25 +477,33 @@ namespace DeskDock
         void Poll()
         {
             pollCount++;
-            if (Taskbar.Peeking)
+            if (IsMain && Taskbar.Peeking)
             {
                 double t = watch.Elapsed.TotalMilliseconds - peekStart;
-                bool nearBottom = Cursor.Position.Y > screen.Bottom - U(80);
+                bool nearBottom = Cursor.Position.Y > Screen.FromPoint(Cursor.Position).Bounds.Bottom - U(80);
                 if (t > 1500 && !Taskbar.IsRevealed(screen.Bottom) && !nearBottom) peekMisses++; else peekMisses = 0;
                 if (peekMisses >= 3 || t > 90000) { Taskbar.EndPeek(); UpdateSlideTarget(); }
             }
+            // Every dock steps aside while the real taskbar peeks in, and comes back after.
+            if (((fullscreen || Taskbar.Peeking) ? 1 : 0) != slideTarget) UpdateSlideTarget();
             if (App.SessionEnding) return;
-            // At sign-in DeskDock may start before Explorer has made the taskbar; hide it once it is there.
-            if (Cfg.HideTaskbar && !Taskbar.Hidden && Taskbar.Tray() != IntPtr.Zero) App.OnExplorerRestart();
-            Taskbar.KeepHidden();
+            if (IsMain)
+            {
+                // At sign-in DeskDock may start before Explorer has made the taskbar; hide it once it is there.
+                if (Cfg.HideTaskbar && !Taskbar.Hidden && Taskbar.Tray() != IntPtr.Zero) App.OnExplorerRestart();
+                Taskbar.KeepHidden();
+            }
             Sync();
             double nowMs = watch.Elapsed.TotalMilliseconds;
             if (pollCount % 8 == 0)
             {
                 CheckTrash();
-                WriteStats();
-                // A new wallpaper fades in over a second or two: look again shortly after, and once more later.
-                if (Backdrop.Changed()) { backdropDue = nowMs + 2500; backdropDue2 = nowMs + 9000; }
+                if (IsMain)
+                {
+                    WriteStats();
+                    // A new wallpaper fades in over a second or two: look again shortly after, and once more later.
+                    if (Backdrop.Changed()) { backdropDue = nowMs + 2500; backdropDue2 = nowMs + 9000; }
+                }
             }
             if (backdropDue > 0 && nowMs >= backdropDue) { backdropDue = -1; BuildBackdrop(); Render(); }
             if (backdropDue2 > 0 && nowMs >= backdropDue2) { backdropDue2 = -1; BuildBackdrop(); Render(); }
@@ -566,10 +610,10 @@ namespace DeskDock
                 string cls = Native.ClassName(fg);
                 if (cls == "Progman" || cls == "WorkerW") name = Items[0].Name;
             }
-            if (name != null && name != activeName)
+            if (IsMain && name != null && name != activeName)
             {
                 activeName = name;
-                if (App.Bar != null) App.Bar.SetAppName(name);
+                foreach (MenuBarWindow b in App.Bars) b.SetAppName(name);
             }
 
             if (changed) { Kick(); Render(); }
@@ -668,7 +712,8 @@ namespace DeskDock
                 using (SolidBrush sb = new SolidBrush(Color.FromArgb(light ? 8 : 14, 0, 0, 0))) g.FillPath(sb, sp);
             }
 
-            bool glassy = Backdrop.Bottom != null;
+            Bitmap strip = Backdrop.BottomFor(screen);   // this display's own softened strip
+            bool glassy = strip != null;
             int a = glassy ? (light ? 112 : 128) : App.PlateAlpha;
             using (GraphicsPath p = Gfx.Rounded(pr, radius))
             {
@@ -677,12 +722,12 @@ namespace DeskDock
                     if (glass == null || glassVersion != Backdrop.Version)
                     {
                         if (glass != null) glass.Dispose();
-                        glass = new TextureBrush(Backdrop.Bottom, WrapMode.Clamp);
+                        glass = new TextureBrush(strip, WrapMode.Clamp);
                         glassVersion = Backdrop.Version;
                     }
                     // The strip is the bottom of the screen; line it up with where this window really is.
                     glass.ResetTransform();
-                    glass.TranslateTransform(screen.Left - winX, (screen.Bottom - Backdrop.BottomH) - (baseBottom - winH));
+                    glass.TranslateTransform(screen.Left - winX, (screen.Bottom - strip.Height) - (baseBottom - winH));
                     g.FillPath(glass, p);
                 }
                 Color c1 = light ? Color.FromArgb(a, 252, 252, 254) : Color.FromArgb(a, 58, 58, 62);
@@ -750,7 +795,7 @@ namespace DeskDock
 
         void OpenPicker(DockItem it, double holdMs)
         {
-            if (picker == null) picker = new WindowPicker();
+            if (picker == null) picker = new WindowPicker(this);
             int top = baseBottom - winH + (int)plateRect.Top;   // the plate's top edge on screen
             int lift = (int)(icon * (maxScale - 1)) + U(12);    // clear of the tallest magnified icon
             Rectangle column = Rectangle.FromLTRB(winX + (int)(it.X - gap), top - lift, winX + (int)(it.X + it.W + gap), screen.Bottom);
@@ -1127,6 +1172,16 @@ namespace DeskDock
             Menus.Style(size);
             ToolStripMenuItem bar = Menus.Add(items, L.T("Menüsor", "Menu Bar"), delegate { Cfg.MenuBar = !Cfg.MenuBar; Cfg.Save(); App.ApplyMenuBar(); });
             bar.Checked = Cfg.MenuBar;
+            if (Screen.AllScreens.Length > 1)
+            {
+                ToolStripMenuItem all = Menus.Add(items, L.T("Dokk minden kijelzőn", "Dock on Every Display"), delegate
+                {
+                    Cfg.DockOnAllDisplays = !Cfg.DockOnAllDisplays;
+                    Cfg.Save();
+                    App.SyncDocks();
+                });
+                all.Checked = Cfg.DockOnAllDisplays;
+            }
             ToolStripMenuItem win = Menus.Add(items, L.T("Win billentyű: saját Start menü", "Windows Key Opens This Start Menu"), delegate
             {
                 Cfg.WinKeyOpensApps = !Cfg.WinKeyOpensApps;
@@ -1145,13 +1200,19 @@ namespace DeskDock
                 Menus.Add(items, L.T("Windows-tálca megjelenítése", "Show Windows Taskbar"), delegate { PeekTaskbar(); });
         }
 
+        /// Icon size or magnification changed: every display's dock follows.
         void ApplyConfig()
         {
             Cfg.Save();
+            foreach (DockWindow d in App.Docks) d.ApplySizes();
+            if (App.Dock != null) App.Dock.BuildBackdrop();
+            foreach (DockWindow d in App.Docks) d.Render();
+        }
+
+        public void ApplySizes()
+        {
             Metrics();
             if (appBar) RegisterAppBar();
-            BuildBackdrop();
-            Render();
         }
 
         // ------------------------------------------------------------ drag and drop

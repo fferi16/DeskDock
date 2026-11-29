@@ -253,14 +253,19 @@ namespace DeskDock
             BackColor = bg;
         }
 
-        public void Open()
+        /// The menu bar the panel hangs from (its display, its pressed-looking button).
+        public MenuBarWindow OwnerBar;
+
+        public void Open(MenuBarWindow from)
         {
             Metrics();
             query = ""; hits.Clear(); fileHits.Clear(); selected = 0; hoverId = null;
             AppCatalog.Refresh();
             StartData.Refresh();
-            int top = screen.Top + (App.Bar != null ? App.Bar.BarHeight : 0) + U(6);
-            Bounds = new Rectangle(screen.Left + U(8), top, W, H);
+            OwnerBar = from;
+            Rectangle scr = from != null ? from.ScreenBounds : Screen.FromPoint(Cursor.Position).Bounds;
+            int top = scr.Top + (from != null ? from.BarHeight : 0) + U(6);
+            Bounds = new Rectangle(scr.Left + U(8), top, W, H);
             IsOpen = true;
             Show();
             Activate();
@@ -269,7 +274,7 @@ namespace DeskDock
                 Native.TapKey(0x12);   // an Alt tap lifts the foreground lock
                 Native.SetForegroundWindow(Handle);
             }
-            if (App.Bar != null) App.Bar.SetOpen("logo", true);
+            if (OwnerBar != null) OwnerBar.SetOpen("logo", true);
             timer.Start();
             Invalidate();
         }
@@ -280,7 +285,8 @@ namespace DeskDock
             IsOpen = false;
             timer.Stop();
             Hide();
-            if (App.Bar != null) App.Bar.SetOpen("logo", false);
+            if (OwnerBar != null && !OwnerBar.IsDisposed) OwnerBar.SetOpen("logo", false);
+            OwnerBar = null;
         }
 
         protected override void OnDeactivate(EventArgs e)

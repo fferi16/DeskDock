@@ -53,8 +53,11 @@ namespace DeskDock
         Font font, glyphFont;
         Color bg, text, hoverColor;
 
-        public WindowPicker()
+        DockWindow dock;   // the dock this picker belongs to
+
+        public WindowPicker(DockWindow owner)
         {
+            dock = owner;
             Text = "DeskDock.Windows";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -141,7 +144,7 @@ namespace DeskDock
             cards.Clear();
             Hide();
             Item = null;
-            if (App.Dock != null) App.Dock.Render();
+            if (dock != null && dock.IsHandleCreated) dock.Render();
         }
 
         void DropThumbs()
