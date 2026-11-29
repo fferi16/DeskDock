@@ -16,7 +16,7 @@ While DeskDock runs, the Windows taskbar is hidden. When DeskDock exits, the tas
 - **Several windows of one app** (say, three Excel workbooks): rest the pointer on the icon, or click it, and the windows appear above it with live previews. Click a preview to switch to it; its `x` or a middle-click closes it.
 - **Middle-click** or **Shift+click** opens a new window. **Right-click** lists the windows and offers *Keep in Dock*, *Show in Folder* and *Close*.
 - **Drag** an icon sideways to reorder it. Drop a program or shortcut on the plate to pin it, a file on an app to open it with that app, anything on the Recycle Bin to recycle it.
-- Right-click the plate for the settings: magnification, icon size, menu bar, Windows key, start with Windows.
+- Right-click the plate for the settings. **Size and Magnification…** opens two sliders, as on a Mac: drag them and every dock follows live (dragging the magnification slider shows the magnification on the dock); the space the dock keeps free on the screen follows when you let go. The arrow keys and the mouse wheel move them too. The same menu turns magnification, the menu bar, the Windows key and starting with Windows on or off.
 - Maximised windows stop above the dock, and it slides away while a full-screen app is in front.
 
 ### Menu bar
@@ -64,6 +64,7 @@ DeskDock starts with Windows from then on: at every start it makes sure your sig
 
 ```
 DeskDock.exe              run
+DeskDock.exe --settings   open the size and magnification sliders of the running copy
 DeskDock.exe --search     open or close the search bar of the running copy
 DeskDock.exe --start      open or close the Start panel of the running copy
 DeskDock.exe --apps       open or close the app grid of the running copy
@@ -77,7 +78,7 @@ Settings live in `config.json` beside the program. The only registry entry DeskD
 
 ## If something goes wrong
 
-DeskDock switches the taskbar to auto-hide and hides its window; the original state is written to `taskbar.state` first, so it survives a crash. When Windows shuts down or you sign out, DeskDock gives the taskbar back straight away, so the next sign-in starts with the normal taskbar until DeskDock is up again. If DeskDock is ever killed and the taskbar stays away, run `Restore taskbar.cmd` (or `DeskDock.exe --restore`), or simply start DeskDock again and quit it normally.
+DeskDock switches the taskbar to auto-hide and hides its window (and hides it again the moment Explorer shows it); the original state is written to `taskbar.state` first, so it survives a crash. When Windows shuts down or you sign out, DeskDock gives the taskbar back straight away, so the next sign-in starts with the normal taskbar until DeskDock is up again. If DeskDock is ever killed and the taskbar stays away, run `Restore taskbar.cmd` (or `DeskDock.exe --restore`), or simply start DeskDock again and quit it normally.
 
 ## Good to know
 
@@ -103,6 +104,7 @@ Each of these draws into a picture or a text file and changes nothing on screen:
 DeskDock.exe --snapshot out.png [n]             the dock, item n hovered
 DeskDock.exe --search-snapshot out.png words    the search bar's answer, plus timings
 DeskDock.exe --start-snapshot out.png           the Start panel, plus its most-used list
+DeskDock.exe --settings-snapshot out.png        the size and magnification sliders
 DeskDock.exe --apps-snapshot out.png            the app grid, plus the list of apps it found
 DeskDock.exe --dump out.txt                     the dock items and what they were matched to
 DeskDock.exe --bench out.txt                    how long the recurring jobs take

@@ -37,6 +37,7 @@ namespace DeskDock
         public static readonly uint ToggleStartMsg = Native.RegisterWindowMessage("DeskDock.ToggleStart");
         public static readonly uint ShowPickerMsg = Native.RegisterWindowMessage("DeskDock.ShowPicker");
         public static readonly uint ToggleSearchMsg = Native.RegisterWindowMessage("DeskDock.ToggleSearch");
+        public static readonly uint ShowSettingsMsg = Native.RegisterWindowMessage("DeskDock.ShowSettings");
 
         static bool cleaned;
         static Mutex mutex;
@@ -84,6 +85,24 @@ namespace DeskDock
                 // the pictures for the README, drawn with sample data only
                 try { DemoData.MakeAll(args[1]); return 0; }
                 catch (Exception ex) { Log("readme-shots: " + ex); return 1; }
+            }
+            if (a0 == "--settings")
+            {
+                IntPtr h = Native.FindWindow(null, DockWindow.Title);
+                if (h != IntPtr.Zero) Native.PostMessage(h, (int)ShowSettingsMsg, IntPtr.Zero, IntPtr.Zero);
+                return 0;
+            }
+            if (a0 == "--settings-snapshot" && args.Length > 1)
+            {
+                // diagnostics: the size and magnification window as a picture
+                try
+                {
+                    ReadOnly = true;
+                    Cfg = Config.Load();
+                    using (Bitmap b = new DockSettingsWindow().Preview()) b.Save(args[1], ImageFormat.Png);
+                    return 0;
+                }
+                catch (Exception ex) { Log("settings-snapshot: " + ex); return 1; }
             }
             if (a0 == "--search")
             {
@@ -346,6 +365,39 @@ namespace DeskDock
             foreach (DockWindow d in Docks.ToArray()) { if (d != from && d.IsHandleCreated) d.ReloadItems(); }
         }
 
+        public static DockSettingsWindow SettingsWin;
+
+        /// The size and magnification sliders.
+        public static void ShowDockSettings()
+        {
+            try
+            {
+                if (SettingsWin == null) SettingsWin = new DockSettingsWindow();
+                if (!SettingsWin.IsOpen) SettingsWin.Open();
+            }
+            catch (Exception ex) { Log("settings: " + ex); }
+        }
+
+        /// While a slider moves: every dock redraws at the new size, nothing else moves.
+        public static void PreviewDockSizes()
+        {
+            foreach (DockWindow d in Docks) { if (d.IsHandleCreated) d.PreviewSizes(); }
+        }
+
+        /// For good: saved, reserved screen space and glass follow.
+        public static void CommitDockSizes()
+        {
+            Cfg.Save();
+            foreach (DockWindow d in Docks) d.ApplySizes();
+            if (Dock != null) Dock.BuildBackdrop();
+            foreach (DockWindow d in Docks) { if (d.IsHandleCreated) d.Render(); }
+        }
+
+        public static void SetShowcase(bool on)
+        {
+            foreach (DockWindow d in Docks) d.Showcase = on;
+        }
+
         public static bool AnyDockFullscreen()
         {
             return Docks.Exists(delegate(DockWindow d) { return d.IsFullscreen; });
@@ -462,6 +514,7 @@ namespace DeskDock
         {
             if (SessionEnding) return;
             if (Cfg.HideTaskbar) Taskbar.Hide();
+            if (Dock != null) Dock.HookTaskbar();   // a restarted Explorer is a new process
             foreach (DockWindow d in Docks) d.RegisterAppBar();
             foreach (MenuBarWindow b in Bars) b.RegisterAppBar();
         }

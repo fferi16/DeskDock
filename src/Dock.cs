@@ -43,6 +43,14 @@ namespace DeskDock
         public readonly bool IsMain;     // the primary display's dock also looks after the taskbar, the wallpaper and shutdown
         public bool IsFullscreen { get { return fullscreen; } }
 
+        bool showcase;
+        /// While the magnification slider is dragged: magnify as if the pointer rested on the middle of the dock.
+        public bool Showcase
+        {
+            get { return showcase; }
+            set { if (showcase == value) return; showcase = value; Kick(); }
+        }
+
         float dpiScale = 1f;
         Rectangle screen;
         int baseBottom;
@@ -364,6 +372,7 @@ namespace DeskDock
             Sync();
             if (IsMain)
             {
+                HookTaskbar();
                 BuildBackdrop();
                 // The desktop icons take a moment to move out from under the new menu bar: look again when they have.
                 backdropDue = watch.Elapsed.TotalMilliseconds + 1500;
@@ -374,6 +383,32 @@ namespace DeskDock
             hookProc = OnWinEvent;
             hook = Native.SetWinEventHook(3, 3, IntPtr.Zero, hookProc, 0, 0, 2);   // EVENT_SYSTEM_FOREGROUND
             SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+        }
+
+        Native.WinEventProc showProc;
+        IntPtr showHook = IntPtr.Zero;
+        uint hookedPid;
+
+        /// Explorer shows its taskbars again now and then (a new window, a notification, the pointer at the
+        /// screen edge). Hide them the moment that happens, instead of at the next poll.
+        public void HookTaskbar()
+        {
+            IntPtr tray = Taskbar.Tray();
+            if (tray == IntPtr.Zero) return;
+            uint pid;
+            Native.GetWindowThreadProcessId(tray, out pid);
+            if (pid == hookedPid && showHook != IntPtr.Zero) return;
+            if (showHook != IntPtr.Zero) Native.UnhookWinEvent(showHook);
+            showProc = OnShellShow;
+            showHook = Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, showProc, pid, 0, 0);   // EVENT_OBJECT_SHOW, Explorer only
+            hookedPid = pid;
+        }
+
+        void OnShellShow(IntPtr h, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            if (idObject != 0 || hwnd == IntPtr.Zero) return;   // whole windows only
+            string cls = Native.ClassName(hwnd);
+            if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") Taskbar.KeepHidden();
         }
 
         /// Refreshes the softened desktop picture the glass of the dock and the menu bar is made of.
@@ -399,6 +434,7 @@ namespace DeskDock
             ClosePicker();
             SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
             if (hook != IntPtr.Zero) { Native.UnhookWinEvent(hook); hook = IntPtr.Zero; }
+            if (showHook != IntPtr.Zero) { Native.UnhookWinEvent(showHook); showHook = IntPtr.Zero; }
             if (appBar && IsHandleCreated) { AppBars.Unregister(Handle); appBar = false; }
         }
 
@@ -431,6 +467,7 @@ namespace DeskDock
             if ((uint)m.Msg == App.ToggleStartMsg) { App.ToggleStart(); return; }
             if ((uint)m.Msg == App.ShowPickerMsg) { ShowAnyPicker(); return; }
             if ((uint)m.Msg == App.ToggleSearchMsg) { App.ToggleSearch(); return; }
+            if ((uint)m.Msg == App.ShowSettingsMsg) { App.ShowDockSettings(); return; }
             if (m.Msg == 0x11)   // WM_QUERYENDSESSION: shut down or sign-out is starting
             {
                 // Give the taskbar back now, while Explorer still answers; a few moments later
@@ -778,7 +815,7 @@ namespace DeskDock
             }
 
             if (hoverItem != null && hoverItem.IsIcon && dragItem == null && !MenuOpen && hoverItem.Name != "" && slide < 0.05
-                && !PickerOpenFor(hoverItem))
+                && !PickerOpenFor(hoverItem) && !Showcase)
                 PaintLabel(g, hoverItem, baseY);
         }
 
@@ -866,6 +903,12 @@ namespace DeskDock
             bool inStay = canHover && mx >= plateRect.Left - U(14) && mx <= plateRect.Right + U(14)
                           && my >= plateRect.Top - icon * (maxScale - 1) - U(10) && my <= winH;
             bool hov = MenuOpen ? hovering : (dragItem != null || inEnter || (hovering && inStay));
+            if (Showcase && canHover)
+            {
+                // The settings window shows the magnification as if the pointer rested in the middle of the dock.
+                hov = true;
+                mx = winW / 2.0;
+            }
             if (hov != hovering) { hovering = hov; dirty = true; }
             if (hovering && !MenuOpen && mx != mouseX) { mouseX = mx; dirty = true; }
 
@@ -892,7 +935,7 @@ namespace DeskDock
             }
 
             // Resting on an app with several windows brings up its windows, as the taskbar does.
-            DockItem multi = (hoverItem != null && hoverItem.IsApp && hoverItem.Windows.Count >= 2 && dragItem == null && !MenuOpen && pressItem == null) ? hoverItem : null;
+            DockItem multi = (!Showcase && hoverItem != null && hoverItem.IsApp && hoverItem.Windows.Count >= 2 && dragItem == null && !MenuOpen && pressItem == null) ? hoverItem : null;
             if (multi != pickCandidate) { pickCandidate = multi; pickSince = now; }
             else if (multi != null && !PickerOpenFor(multi) && now - pickSince > (picker != null && picker.IsOpen ? 160 : 420)) OpenPicker(multi, 0);
 
@@ -1158,18 +1201,10 @@ namespace DeskDock
         /// The dock's own settings; also shown under the menu bar's system menu.
         public void AddOptions(ToolStripItemCollection items)
         {
+            Menus.Add(items, L.T("Méret és nagyítás…", "Size and Magnification…"), delegate { App.ShowDockSettings(); });
             ToolStripMenuItem mag = Menus.Add(items, L.T("Nagyítás", "Magnification"), delegate { Cfg.Magnify = !Cfg.Magnify; ApplyConfig(); });
             mag.Checked = Cfg.Magnify;
-            ToolStripMenuItem size = Menus.Add(items, L.T("Ikonméret", "Icon Size"), null);
-            int[] sizes = new int[] { 32, 40, 48, 56 };
-            string[] names = new string[] { L.T("Apró", "Tiny"), L.T("Kicsi", "Small"), L.T("Közepes", "Medium"), L.T("Nagy", "Large") };
-            for (int i = 0; i < sizes.Length; i++)
-            {
-                int s = sizes[i];
-                ToolStripMenuItem si = Menus.Add(size.DropDownItems, names[i], delegate { Cfg.IconSize = s; ApplyConfig(); });
-                si.Checked = Cfg.IconSize == s;
-            }
-            Menus.Style(size);
+            items.Add(new ToolStripSeparator());
             ToolStripMenuItem bar = Menus.Add(items, L.T("Menüsor", "Menu Bar"), delegate { Cfg.MenuBar = !Cfg.MenuBar; Cfg.Save(); App.ApplyMenuBar(); });
             bar.Checked = Cfg.MenuBar;
             if (Screen.AllScreens.Length > 1)
@@ -1201,18 +1236,20 @@ namespace DeskDock
         }
 
         /// Icon size or magnification changed: every display's dock follows.
-        void ApplyConfig()
-        {
-            Cfg.Save();
-            foreach (DockWindow d in App.Docks) d.ApplySizes();
-            if (App.Dock != null) App.Dock.BuildBackdrop();
-            foreach (DockWindow d in App.Docks) d.Render();
-        }
+        void ApplyConfig() { App.CommitDockSizes(); }
 
+        /// New sizes for good: the reserved screen space follows too.
         public void ApplySizes()
         {
             Metrics();
             if (appBar) RegisterAppBar();
+        }
+
+        /// New sizes while a slider is being dragged: only the picture changes, the windows below stay put.
+        public void PreviewSizes()
+        {
+            Metrics();
+            Render();
         }
 
         // ------------------------------------------------------------ drag and drop

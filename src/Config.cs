@@ -43,10 +43,10 @@ namespace DeskDock
             catch (Exception ex) { App.Log("config load: " + ex.Message); }
             if (c == null) c = new Config();
             if (c.Pins == null) c.Pins = new List<string>();
-            if (c.IconSize < 28) c.IconSize = 28;
-            if (c.IconSize > 80) c.IconSize = 80;
+            if (c.IconSize < DockSettingsWindow.MinSize) c.IconSize = DockSettingsWindow.MinSize;
+            if (c.IconSize > DockSettingsWindow.MaxSize) c.IconSize = DockSettingsWindow.MaxSize;
             if (c.MaxScale < 1.0) c.MaxScale = 1.0;
-            if (c.MaxScale > 2.2) c.MaxScale = 2.2;
+            if (c.MaxScale > DockSettingsWindow.MaxMagnify) c.MaxScale = DockSettingsWindow.MaxMagnify;
             if (c.Language == "hu") L.Hungarian = true;
             else if (c.Language == "en") L.Hungarian = false;
             return c;
